@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dashboard Kontrol - ANGKASA TEAM</title>
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+  <style>
+    body { font-family: Arial, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 20px; }
+    .box { max-width: 720px; background: #1e293b; border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+    button { padding: 10px 14px; border: none; border-radius: 6px; font-weight: bold; cursor: pointer; background: #2563eb; color: #fff; }
+    button.stop { background: #dc2626; }
+    input { padding: 8px 10px; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: #fff; }
+    .badge { padding: 5px 10px; border-radius: 999px; font-size: 13px; background: #991b1b; }
+    .badge.ok { background: #166534; }
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-top: 10px; }
+    .stat { background: #0f172a; padding: 10px; border-radius: 8px; }
+    pre { background: #090d16; padding: 12px; border-radius: 8px; max-height: 220px; overflow-y: auto; }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <div style="display:flex; justify-content:space-between; align-items:center;">
+      <h2>ANGKASA TEAM - Dashboard MQTT</h2>
+      <span id="statusBadge" class="badge">Terputus</span>
+    </div>
+    <div class="row">
+      <label>PIN:</label>
+      <input id="pinInput" type="password" value="20262026" />
+      <button onclick="connectBroker()">Hubungkan Broker</button>
+    </div>
+  </div>
+
+  <div class="box">
+    <h3>Telemetri & Status</h3>
+    <div class="stats">
+      <div class="stat">Suhu Objek: <strong id="suhuVal">-</strong> °C</div>
+      <div class="stat">Waktu RTC: <strong id="waktuVal">--:--:--</strong></div>
+      <div class="stat">Servo (S1,S2): <strong id="servoVal">0,45</strong></div>
+      <div class="stat">PWM: <strong id="pwmVal">80</strong>%</div>
+      <div class="stat">SD Card: <strong id="sdVal">-</strong></div>
+      <div class="stat">Firebase: <strong id="fbVal">-</strong></div>
+    </div>
+  </div>
+
+  <div class="box">
+    <h3>Kontrol Motor & PWM</h3>
+    <div class="row">
+      <button onclick="pub('motor', 'F')">Maju (F)</button>
+      <button onclick="pub('motor', 'B')">Mundur (B)</button>
+      <button onclick="pub('motor', 'L')">Kiri (L)</button>
+      <button onclick="pub('motor', 'R')">Kanan (R)</button>
+      <button class="stop" onclick="pub('motor', 'S')">Stop (S)</button>
+    </div>
+    <div class="row">
+      <label>PWM (0-100):</label>
+      <input id="pwmInput" type="number" min="0" max="100" value="80" />
+      <button onclick="pub('pwm', document.getElementById('pwmInput').value)">Kirim PWM</button>
+    </div>
+  </div>
+
+  <div class="box">
+    <h3>Kontrol Servo</h3>
+    <div class="row">
+      <button onclick="pub('servo1', 'up')">Servo 1 Naik</button>
+      <button onclick="pub('servo1', 'down')">Servo 1 Turun</button>
+      <button onclick="pub('servo2', 'open')">Servo 2 Buka</button>
+      <button onclick="pub('servo2', 'close')">Servo 2 Tutup</button>
+    </div>
+  </div>
+
+  <div class="box">
+    <h3>Log ESP32</h3>
+    <pre id="logBox">Menunggu log...</pre>
+  </div>
+
+  <script>
+    const WSS_URL = "wss://broker.hivemq.com:8884/mqtt";
+    let client = null;
+
+    function baseTopic() {
+      const pin = document.getElementById("pinInput").value.trim() || "20262026";
+      return "esp32dash/" + pin;
+    }
+
+    function connectBroker() {
+      if (client) client.end(true);
+      client = mqtt.connect(WSS_URL, { clean: true, connectTimeout: 4000 });
+
+      client.on("connect", () => {
+        const badge = document.getElementById("statusBadge");
+        badge.textContent = "Broker Terhubung";
+        badge.classList.add("ok");
+        const b = baseTopic();
+        client.subscribe([b + "/suhu", b + "/waktu", b + "/servo", b + "/pwm_st", b + "/sd", b + "/firebase", b + "/log"]);
+      });
+
+      client.on("close", () => {
+        const badge = document.getElementById("statusBadge");
+        badge.textContent = "Terputus";
+        badge.classList.remove("ok");
+      });
+
+      client.on("message", (topic, payload) => {
+        const b = baseTopic();
+        const val = payload.toString();
+        if (topic === b + "/suhu") document.getElementById("suhuVal").textContent = val;
+        else if (topic === b + "/waktu") document.getElementById("waktuVal").textContent = val;
+        else if (topic === b + "/servo") document.getElementById("servoVal").textContent = val;
+        else if (topic === b + "/pwm_st") document.getElementById("pwmVal").textContent = val;
+        else if (topic === b + "/sd") document.getElementById("sdVal").textContent = val;
+        else if (topic === b + "/firebase") document.getElementById("fbVal").textContent = val;
+        else if (topic === b + "/log") {
+          const box = document.getElementById("logBox");
+          box.textContent += val + "\n";
+          box.scrollTop = box.scrollHeight;
+        }
+      });
+    }
+
+    function pub(subtopic, msg) {
+      if (!client || !client.connected) {
+        alert("Hubungkan ke broker terlebih dahulu.");
+        return;
+      }
+      client.publish(baseTopic() + "/" + subtopic, String(msg));
+    }
+
+    connectBroker();
+  </script>
+</body>
+</html>
